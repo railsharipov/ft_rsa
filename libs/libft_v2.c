@@ -920,30 +920,30 @@ static char *__ft_ntree_node_dumps_example(const t_node_v2 *node, int depth)
 
 static char *__ft_ntree_v2_dumps(t_ntree_dump_ctx *ctx, const t_node_v2 *node, t_func_node_dumps f_dumps)
 {
-	if (NULL == node) ft_strdup("null\n");
-
 	t_ostring ostring = {0};
 	ft_ostr_init_with_capacity(&ostring, 1024);
 
 	char *dumps = f_dumps(node, ctx->depth);
+	ft_ostr_appendf(&ostring, "%s", dumps);
 
-	t_node_v2 *nodes = node->nodes;
-	if (NULL != nodes) {
-		int depth = ctx->depth;
-		ctx->depth++;
-		dumps = __ft_ntree_v2_dumps(ctx, nodes, f_dumps);
-		ctx->depth = depth;
-		ft_ostr_appendf(&ostring, "%s", dumps);
-		LIBFT_FREE(dumps);
+	if (NULL != node) {
+		t_node_v2 *nodes = node->nodes;
+		if (NULL != nodes) {
+			int depth = ctx->depth;
+			ctx->depth++;
+			dumps = __ft_ntree_v2_dumps(ctx, nodes, f_dumps);
+			ctx->depth = depth;
+			ft_ostr_appendf(&ostring, "%s", dumps);
+			LIBFT_FREE(dumps);
+		}
+
+		t_node_v2 *next = node->next;
+		if (NULL != next) {
+			dumps = __ft_ntree_v2_dumps(ctx, next, f_dumps);
+			ft_ostr_appendf(&ostring, "%s", dumps);
+			LIBFT_FREE(dumps);
+		}
 	}
-
-	t_node_v2 *next = node->next;
-	if (NULL != next) {
-		dumps = __ft_ntree_v2_dumps(ctx, next, f_dumps);
-		ft_ostr_appendf(&ostring, "%s", dumps);
-		LIBFT_FREE(dumps);
-	}
-
 	dumps = ft_ostr_to_cstr(&ostring, 0, ostring.size);
 	ft_ostr_clear(&ostring);
 
@@ -961,21 +961,21 @@ char *ft_ntree_v2_dumps(const t_node_v2 *node, t_func_node_dumps f_dumps)
 
 static void __ft_ntree_v2_dump(t_ntree_dump_ctx *ctx, const t_node_v2 *node, t_func_node_dump f_dump)
 {
-	if (NULL == node) return;
-
 	f_dump(node, ctx->depth);
 
-	t_node_v2 *nodes = node->nodes;
-	if (NULL != nodes) {
-		int depth = ctx->depth;
-		ctx->depth++;
-		__ft_ntree_v2_dump(ctx, nodes, f_dump);
-		ctx->depth = depth;
-	}
+	if (NULL != node) {
+		t_node_v2 *nodes = node->nodes;
+		if (NULL != nodes) {
+			int depth = ctx->depth;
+			ctx->depth++;
+			__ft_ntree_v2_dump(ctx, nodes, f_dump);
+			ctx->depth = depth;
+		}
 
-	t_node_v2 *next = node->next;
-	if (NULL != next) {
-		__ft_ntree_v2_dump(ctx, next, f_dump);
+		t_node_v2 *next = node->next;
+		if (NULL != next) {
+			__ft_ntree_v2_dump(ctx, next, f_dump);
+		}
 	}
 }
 
