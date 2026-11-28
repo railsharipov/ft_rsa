@@ -488,7 +488,7 @@ static t_asn_v2_node *__asn1_v2_node_create_empty(void)
 
 static void __asn1_v2_node_add_parser_info(t_asn_v2_node *cst, const char *func_name)
 {
-	cst->parser = __asn1_v2_strip_parse_func_prefix(func_name);
+	if (NULL == cst->parser) cst->parser = __asn1_v2_strip_parse_func_prefix(func_name);
 }
 
 static void __asn1_v2_node_add_child(t_asn_v2_node *root, t_asn_v2_node *child)
@@ -944,7 +944,6 @@ static bool __asn1_v2_parser_op_run(t_asn_v2_parser_ctx *ctx, const char *name, 
 					// Brach out and try parsing remaining tokens. Recover to previous state if parsing fails.
 					// If branch succeeds we are done with parsing.
 					t_asn_v2_node *lookahed_cst = NULL;
-					t_asn_v2_parser_op *lookahead_iop = __asn1_v2_parser_op_peek(ctx);
 					bi = __asn1_v2_parser_op_run(ctx, name, token, &lookahed_cst);
 
 					if (bi) {
@@ -952,17 +951,8 @@ static bool __asn1_v2_parser_op_run(t_asn_v2_parser_ctx *ctx, const char *name, 
 						// Add node from previous successful run.
 						__asn1_v2_node_add_child(root, icst);
 						// Then append all remaining nodes that must have been parsed by lookahed.
-						if (lookahead_iop->kind == ASN_V2_PARSER_OP_KIND_SEQUENCE) {
-							__asn1_v2_node_move_children(root, lookahed_cst);
-							asn1_v2_tree_delete(lookahed_cst);
-						}
-						else {
-							__asn1_v2_node_add_child(root, lookahed_cst);
-						}
+						__asn1_v2_node_add_child(root, lookahed_cst);
 						// We are done with parsing of the sequence.
-						// *cst = root;
-						// __asn1_v2_node_add_parser_info(*cst, name);
-						// goto label_ok;
 						break;
 					}
 					else {
@@ -1001,8 +991,13 @@ static bool __asn1_v2_parser_op_run(t_asn_v2_parser_ctx *ctx, const char *name, 
 		ctx->params.done = old_done;
 
 		if (b) {
-			*cst = root;
-			__asn1_v2_node_add_parser_info(*cst, name);
+			t_node_v2 *nodes = root->base.nodes;
+			root->base.nodes = NULL;
+			if (NULL != nodes) {
+				*cst = container_of(nodes, t_asn_v2_node, base);
+			}
+			asn1_v2_node_delete(root);
+			// __asn1_v2_node_add_parser_info(*cst, name);
 			goto label_ok;
 		}
 		assert(*cst == NULL);
@@ -1169,7 +1164,12 @@ static bool __asn1_v2_parser_op_run(t_asn_v2_parser_ctx *ctx, const char *name, 
 			}
 		}
 		if (count > 0) {
-			*cst = root;
+			t_node_v2 *nodes = root->base.nodes;
+			root->base.nodes = NULL;
+			if (NULL != nodes) {
+				*cst = container_of(nodes, t_asn_v2_node, base);
+			}
+			asn1_v2_node_delete(root);
 			goto label_ok;
 		}
 		asn1_v2_tree_delete(root);
@@ -1211,8 +1211,7 @@ static bool __asn1_v2_parser_op_run(t_asn_v2_parser_ctx *ctx, const char *name, 
 		bool b = __asn1_v2_parser_op_run(ctx, name, token, cst);
 		if (b) {
 			assert(NULL != *cst);
-			t_node_v2 *nodes = (*cst)->base.nodes;
-			(*cst)->base.nodes = NULL;
+			t_node_v2 *nodes = &(*cst)->base;
 			t_node_v2 *n = nodes;
 			while (NULL != n) {
 				t_node_v2 *next = n->next;
@@ -1225,7 +1224,11 @@ static bool __asn1_v2_parser_op_run(t_asn_v2_parser_ctx *ctx, const char *name, 
 				}
 				n = next;
 			}
-			(*cst)->base.nodes = list.first;
+			if (list.size > 0) {
+				*cst = container_of(list.first, t_asn_v2_node, base);
+			} else {
+				*cst = __asn1_v2_node_create_null();
+			}
 			goto label_ok;
 		}
 		goto label_error;
@@ -2470,7 +2473,9 @@ static bool __asn1_v2_parse_DefinitiveNameAndNumberForm(t_asn_v2_parser_ctx *ctx
 	PUSH_OP_SEQ_4(ctx,
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_identifier),
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_BRKT),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_number),
+		PUSH_OP_WRAP(ctx,
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_number)
+		),
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_BRKT)
 	);
 	if (RUN_OP(ctx, token, cst)) {
@@ -2506,10 +2511,12 @@ static bool __asn1_v2_parse_DefinitiveObjIdComponentList(t_asn_v2_parser_ctx *ct
 static bool __asn1_v2_parse_DefinitiveOID(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *token, t_asn_v2_node **cst)
 {
 	// "{" DefinitiveObjIdComponentList "}"
-	PUSH_OP_SEQ_3(ctx,
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_DefinitiveObjIdComponentList),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+	PUSH_OP_WRAP(ctx,
+		PUSH_OP_SEQ_3(ctx,
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_DefinitiveObjIdComponentList),
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+		)
 	);
 	if (RUN_OP(ctx, token, cst)) {
 		return true;
@@ -2663,7 +2670,9 @@ static bool __asn1_v2_parse_SelectionOption(t_asn_v2_parser_ctx *ctx, t_asn_v2_t
 		PUSH_OP_SEQ_4(ctx,
 			PUSH_OP_CALL(ctx, __asn1_v2_parse_keyword_WITH),
 			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_DOUBLE_QUOTE),
-			PUSH_OP_CALL(ctx, __asn1_v2_parse_upper_name),
+			PUSH_OP_WRAP(ctx,
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_upper_name)
+			),
 			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_DOUBLE_QUOTE)
 		)
 	);
@@ -2865,9 +2874,11 @@ static bool __asn1_v2_parse_NamedBit(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *t
 	PUSH_OP_SEQ_4(ctx,
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_identifier),
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_BRKT),
-		PUSH_OP_CHOICE(ctx,
-			PUSH_OP_CALL(ctx, __asn1_v2_parse_number),
-			PUSH_OP_CALL(ctx, __asn1_v2_parse_DefinedValue)
+		PUSH_OP_WRAP(ctx,
+			PUSH_OP_CHOICE(ctx,
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_number),
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_DefinedValue)
+			)
 		),
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_BRKT)
 	);
@@ -2894,10 +2905,12 @@ static bool __asn1_v2_parse_BitStringType(t_asn_v2_parser_ctx *ctx, t_asn_v2_tok
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_keyword_BIT),
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_keyword_STRING),
 		PUSH_OP_OPTIONAL(ctx,
-			PUSH_OP_SEQ_3(ctx,
-				PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
-				PUSH_OP_CALL(ctx, __asn1_v2_parse_NamedBitList),
-				PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+			PUSH_OP_WRAP(ctx,
+				PUSH_OP_SEQ_3(ctx,
+					PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
+					PUSH_OP_CALL(ctx, __asn1_v2_parse_NamedBitList),
+					PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+				)
 			)
 		)
 	);
@@ -3061,11 +3074,15 @@ static bool __asn1_v2_parse_AlternativeTypeLists(t_asn_v2_parser_ctx *ctx, t_asn
 static bool __asn1_v2_parse_ChoiceType(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *token, t_asn_v2_node **cst)
 {
 	// CHOICE "{" AlternativeTypeLists "}"
-	PUSH_OP_SEQ_4(ctx,
+	PUSH_OP_SEQ_2(ctx,
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_keyword_CHOICE),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_AlternativeTypeLists),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+		PUSH_OP_WRAP(ctx,
+			PUSH_OP_SEQ_3(ctx,
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_AlternativeTypeLists),
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+			)
+		)
 	);
 	if (RUN_OP(ctx, token, cst)) {
 		return true;
@@ -3197,11 +3214,15 @@ static bool __asn1_v2_parse_Enumerations(t_asn_v2_parser_ctx *ctx, t_asn_v2_toke
 static bool __asn1_v2_parse_EnumeratedType(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *token, t_asn_v2_node **cst)
 {
 	// ENUMERATED "{" Enumerations "}"
-	PUSH_OP_SEQ_4(ctx,
+	PUSH_OP_SEQ_2(ctx,
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_keyword_ENUMERATED),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_Enumerations),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+		PUSH_OP_WRAP(ctx,
+			PUSH_OP_SEQ_3(ctx,
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_Enumerations),
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+			)
+		)
 	);
 	if (RUN_OP(ctx, token, cst)) {
 		return true;
@@ -3251,9 +3272,11 @@ static bool __asn1_v2_parse_NamedNumber(t_asn_v2_parser_ctx *ctx, t_asn_v2_token
 	PUSH_OP_SEQ_4(ctx,
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_identifier),
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_BRKT),
-		PUSH_OP_CHOICE(ctx,
-			PUSH_OP_CALL(ctx, __asn1_v2_parse_SignedNumber),
-			PUSH_OP_CALL(ctx, __asn1_v2_parse_DefinedValue)
+		PUSH_OP_WRAP(ctx,
+			PUSH_OP_CHOICE(ctx,
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_SignedNumber),
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_DefinedValue)
+			)
 		),
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_BRKT)
 	);
@@ -3279,10 +3302,12 @@ static bool __asn1_v2_parse_IntegerType(t_asn_v2_parser_ctx *ctx, t_asn_v2_token
 	PUSH_OP_SEQ_2(ctx,
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_keyword_INTEGER),
 		PUSH_OP_OPTIONAL(ctx,
-			PUSH_OP_SEQ_3(ctx,
-				PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
-				PUSH_OP_CALL(ctx, __asn1_v2_parse_NamedNumberList),
-				PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+			PUSH_OP_WRAP(ctx,
+				PUSH_OP_SEQ_3(ctx,
+					PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
+					PUSH_OP_CALL(ctx, __asn1_v2_parse_NamedNumberList),
+					PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+				)
 			)
 		)
 	);
@@ -3568,19 +3593,23 @@ static bool __asn1_v2_parse_SequenceType(t_asn_v2_parser_ctx *ctx, t_asn_v2_toke
 	// SEQUENCE "{" "}"
 	// | SEQUENCE "{" ExtensionAndException OptionalExtensionMarker "}"
 	// | SEQUENCE "{" ComponentTypeLists "}"
-	PUSH_OP_SEQ_4(ctx,
+	PUSH_OP_SEQ_2(ctx,
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_keyword_SEQUENCE),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
-		PUSH_OP_OPTIONAL(ctx,
-			PUSH_OP_CHOICE(ctx,
-				PUSH_OP_CALL(ctx, __asn1_v2_parse_ComponentTypeLists),
-				PUSH_OP_SEQ_2(ctx,
-					PUSH_OP_CALL(ctx, __asn1_v2_parse_ExtensionAndException),
-					PUSH_OP_CALL(ctx, __asn1_v2_parse_OptionalExtensionMarker)
-				)
+		PUSH_OP_WRAP(ctx,
+			PUSH_OP_SEQ_3(ctx,
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
+				PUSH_OP_OPTIONAL(ctx,
+					PUSH_OP_CHOICE(ctx,
+						PUSH_OP_CALL(ctx, __asn1_v2_parse_ComponentTypeLists),
+						PUSH_OP_SEQ_2(ctx,
+							PUSH_OP_CALL(ctx, __asn1_v2_parse_ExtensionAndException),
+							PUSH_OP_CALL(ctx, __asn1_v2_parse_OptionalExtensionMarker)
+						)
+					)
+				),
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
 			)
-		),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+		)
 	);
 	if (RUN_OP(ctx, token, cst)) {
 		return true;
@@ -3610,19 +3639,23 @@ static bool __asn1_v2_parse_SetType(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *to
 	// SET "{" "}"
 	// | SET "{" ExtensionAndException OptionalExtensionMarker "}"
 	// | SET "{" ComponentTypeLists "}"
-	PUSH_OP_SEQ_4(ctx,
+	PUSH_OP_SEQ_2(ctx,
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_keyword_SET),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
-		PUSH_OP_OPTIONAL(ctx,
-			PUSH_OP_CHOICE(ctx,
-				PUSH_OP_CALL(ctx, __asn1_v2_parse_ComponentTypeLists),
-				PUSH_OP_SEQ_2(ctx,
-					PUSH_OP_CALL(ctx, __asn1_v2_parse_ExtensionAndException),
-					PUSH_OP_CALL(ctx, __asn1_v2_parse_OptionalExtensionMarker)
-				)
+		PUSH_OP_WRAP(ctx,
+			PUSH_OP_SEQ_3(ctx,
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
+				PUSH_OP_OPTIONAL(ctx,
+					PUSH_OP_CHOICE(ctx,
+						PUSH_OP_CALL(ctx, __asn1_v2_parse_ComponentTypeLists),
+						PUSH_OP_SEQ_2(ctx,
+							PUSH_OP_CALL(ctx, __asn1_v2_parse_ExtensionAndException),
+							PUSH_OP_CALL(ctx, __asn1_v2_parse_OptionalExtensionMarker)
+						)
+					)
+				),
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
 			)
-		),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+		)
 	);
 	if (RUN_OP(ctx, token, cst)) {
 		return true;
@@ -3694,11 +3727,15 @@ static bool __asn1_v2_parse_EncodingReference(t_asn_v2_parser_ctx *ctx, t_asn_v2
 static bool __asn1_v2_parse_Tag(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *token, t_asn_v2_node **cst)
 {
 	// "[" EncodingReference Class ClassNumber "]"
-	PUSH_OP_SEQ_5(ctx,
+	PUSH_OP_SEQ_3(ctx,
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_SQUARE_BRKT),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_EncodingReference),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_Class),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_ClassNumber),
+		PUSH_OP_WRAP(ctx,
+			PUSH_OP_SEQ_3(ctx,
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_EncodingReference),
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_Class),
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_ClassNumber)
+			)
+		),
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_SQUARE_BRKT)
 	);
 	if (RUN_OP(ctx, token, cst)) {
@@ -3734,10 +3771,14 @@ static bool __asn1_v2_parse_EncodingInstruction(t_asn_v2_parser_ctx *ctx, t_asn_
 static bool __asn1_v2_parse_EncodingPrefix(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *token, t_asn_v2_node **cst)
 {
 	// "[" EncodingReference EncodingInstruction "]"
-	PUSH_OP_SEQ_4(ctx,
+	PUSH_OP_SEQ_3(ctx,
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_SQUARE_BRKT),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_EncodingReference),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_EncodingInstruction),
+		PUSH_OP_WRAP(ctx,
+			PUSH_OP_SEQ_2(ctx,
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_EncodingReference),
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_EncodingInstruction)
+			)
+		),
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_SQUARE_BRKT)
 	);
 	if (RUN_OP(ctx, token, cst)) {
@@ -4029,13 +4070,21 @@ static bool __asn1_v2_parse_AtNotation(t_asn_v2_parser_ctx *ctx, t_asn_v2_token 
 static bool __asn1_v2_parse_ComponentRelationConstraint(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *token, t_asn_v2_node **cst)
 {
 	// "{" DefinedObjectSet "}" "{" AtNotation "," + "}"
-	PUSH_OP_SEQ_6(ctx,
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_DefinedObjectSet),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
-		PUSH_OP_SEQ_OF_DELIMITED(ctx, __asn1_v2_parse_AtNotation, __asn1_v2_parse_token_COMMA),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+	PUSH_OP_SEQ_2(ctx,
+		PUSH_OP_WRAP(ctx,
+			PUSH_OP_SEQ_3(ctx,
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_DefinedObjectSet),
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+			)
+		),
+		PUSH_OP_WRAP(ctx,
+			PUSH_OP_SEQ_3(ctx,
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
+				PUSH_OP_SEQ_OF_DELIMITED(ctx, __asn1_v2_parse_AtNotation, __asn1_v2_parse_token_COMMA),
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+			)
+		)
 	);
 	if (RUN_OP(ctx, token, cst)) {
 		return true;
@@ -4091,14 +4140,18 @@ static bool __asn1_v2_parse_UserDefinedConstraintParameter(t_asn_v2_parser_ctx *
 static bool __asn1_v2_parse_UserDefinedConstraint(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *token, t_asn_v2_node **cst)
 {
 	// CONSTRAINED BY "{" UserDefinedConstraintParameter "," * "}"
-	PUSH_OP_SEQ_5(ctx,
+	PUSH_OP_SEQ_3(ctx,
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_keyword_CONSTRAINED),
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_keyword_BY),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
-		PUSH_OP_OPTIONAL(ctx,
-			PUSH_OP_SEQ_OF_DELIMITED(ctx, __asn1_v2_parse_UserDefinedConstraintParameter, __asn1_v2_parse_token_COMMA)
-		),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+		PUSH_OP_WRAP(ctx,
+			PUSH_OP_SEQ_3(ctx,
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
+				PUSH_OP_OPTIONAL(ctx,
+					PUSH_OP_SEQ_OF_DELIMITED(ctx, __asn1_v2_parse_UserDefinedConstraintParameter, __asn1_v2_parse_token_COMMA)
+				),
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+			)
+		)
 	);
 	if (RUN_OP(ctx, token, cst)) {
 		return true;
@@ -4136,10 +4189,14 @@ static bool __asn1_v2_parse_ConstraintSpec(t_asn_v2_parser_ctx *ctx, t_asn_v2_to
 static bool __asn1_v2_parse_Constraint(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *token, t_asn_v2_node **cst)
 {
 	// "(" ConstraintSpec ExceptionSpec ")"
-	PUSH_OP_SEQ_4(ctx,
+	PUSH_OP_SEQ_3(ctx,
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_BRKT),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_ConstraintSpec),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_ExceptionSpec),
+		PUSH_OP_WRAP(ctx,
+			PUSH_OP_SEQ_2(ctx,
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_ConstraintSpec),
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_ExceptionSpec)
+			)
+		),
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_BRKT)
 	);
 	if (RUN_OP(ctx, token, cst)) {
@@ -4254,10 +4311,14 @@ static bool __asn1_v2_parse_BitStringValue(t_asn_v2_parser_ctx *ctx, t_asn_v2_to
 	PUSH_OP_CHOICE_4(ctx,
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_bstring),
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_hstring),
-		PUSH_OP_SEQ_3(ctx,
-			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
-			PUSH_OP_OPTIONAL(ctx, PUSH_OP_CALL(ctx, __asn1_v2_parse_IdentifierList)),
-			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+		PUSH_OP_WRAP(ctx,
+			PUSH_OP_SEQ_3(ctx,
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
+				PUSH_OP_OPTIONAL(ctx,
+					PUSH_OP_CALL(ctx, __asn1_v2_parse_IdentifierList)
+				),
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+			)
 		),
 		PUSH_OP_SEQ_2(ctx,
 			PUSH_OP_CALL(ctx, __asn1_v2_parse_keyword_CONTAINING),
@@ -4293,13 +4354,17 @@ static bool __asn1_v2_parse_XMLBooleanValue(t_asn_v2_parser_ctx *ctx, t_asn_v2_t
 
 static bool __asn1_v2_parse_Tuple(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *token, t_asn_v2_node **cst)
 {
-	// "{" TableColumn "," TableRow "," Row "," Cell "}"
-	PUSH_OP_SEQ_5(ctx,
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_number),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_COMMA),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_number),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+	// "{" TableColumn "," TableRow "}"
+	PUSH_OP_WRAP(ctx,
+		PUSH_OP_SEQ_3(ctx,
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
+			PUSH_OP_SEQ_3(ctx,
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_number),
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_token_COMMA),
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_number)
+			),
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+		)
 	);
 	if (RUN_OP(ctx, token, cst)) {
 		return true;
@@ -4310,16 +4375,20 @@ static bool __asn1_v2_parse_Tuple(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *toke
 static bool __asn1_v2_parse_Quadruple(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *token, t_asn_v2_node **cst)
 {
 	// "{" Group "," Plane "," Row "," Cell "}"
-	PUSH_OP_SEQ_9(ctx,
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_number),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_COMMA),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_number),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_COMMA),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_number),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_COMMA),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_number),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+	PUSH_OP_WRAP(ctx,
+		PUSH_OP_SEQ_3(ctx,
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
+			PUSH_OP_SEQ_7(ctx,
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_number),
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_token_COMMA),
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_number),
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_token_COMMA),
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_number),
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_token_COMMA),
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_number)
+			),
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+		)
 	);
 	if (RUN_OP(ctx, token, cst)) {
 		return true;
@@ -4355,10 +4424,12 @@ static bool __asn1_v2_parse_CharSyms(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *t
 static bool __asn1_v2_parse_CharacterStringList(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *token, t_asn_v2_node **cst)
 {
 	// "{" CharSyms "}"
-	PUSH_OP_SEQ_3(ctx,
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_CharSyms),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+	PUSH_OP_WRAP(ctx,
+		PUSH_OP_SEQ_3(ctx,
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_CharSyms),
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+		)
 	);
 	if (RUN_OP(ctx, token, cst)) {
 		return true;
@@ -4542,10 +4613,14 @@ static bool __asn1_v2_parse_SubsequentArcIdentifier(t_asn_v2_parser_ctx *ctx, t_
 static bool __asn1_v2_parse_IRIValue(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *token, t_asn_v2_node **cst)
 {
 	// """ FirstArcIdentifier SubsequentArcIdentifier """
-	PUSH_OP_SEQ_4(ctx,
+	PUSH_OP_SEQ_3(ctx,
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_DOUBLE_QUOTE),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_FirstArcIdentifier),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_SubsequentArcIdentifier),
+		PUSH_OP_WRAP(ctx,
+			PUSH_OP_SEQ_2(ctx,
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_FirstArcIdentifier),
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_SubsequentArcIdentifier)
+			)
+		),
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_DOUBLE_QUOTE)
 	);
 	if (RUN_OP(ctx, token, cst)) {
@@ -4614,7 +4689,9 @@ static bool __asn1_v2_parse_NameAndNumberForm(t_asn_v2_parser_ctx *ctx, t_asn_v2
 	PUSH_OP_SEQ_4(ctx,
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_identifier),
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_BRKT),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_NumberForm),
+		PUSH_OP_WRAP(ctx,
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_NumberForm)
+		),
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_BRKT)
 	);
 	if (RUN_OP(ctx, token, cst)) {
@@ -4651,11 +4728,15 @@ static bool __asn1_v2_parse_ObjIdComponentsList(t_asn_v2_parser_ctx *ctx, t_asn_
 static bool __asn1_v2_parse_ObjectIdentifierValue(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *token, t_asn_v2_node **cst)
 {
 	// "{" ObjIdComponentsList "}" | "{" DefinedValue ObjIdComponentsList "}"
-	PUSH_OP_SEQ_4(ctx,
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
-		PUSH_OP_OPTIONAL(ctx, PUSH_OP_CALL(ctx, __asn1_v2_parse_DefinedValue)),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_ObjIdComponentsList),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+	PUSH_OP_WRAP(ctx,
+		PUSH_OP_SEQ_3(ctx,
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
+			PUSH_OP_SEQ_2(ctx,
+				PUSH_OP_OPTIONAL(ctx, PUSH_OP_CALL(ctx, __asn1_v2_parse_DefinedValue)),
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_ObjIdComponentsList)
+			),
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+		)
 	);
 	if (RUN_OP(ctx, token, cst)) {
 		return true;
@@ -4725,10 +4806,14 @@ static bool __asn1_v2_parse_FirstRelativeArcIdentifier(t_asn_v2_parser_ctx *ctx,
 static bool __asn1_v2_parse_RelativeIRIValue(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *token, t_asn_v2_node **cst)
 {
 	// """ FirstRelativeArcIdentifier SubsequentArcIdentifier """
-	PUSH_OP_SEQ_4(ctx,
+	PUSH_OP_SEQ_3(ctx,
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_DOUBLE_QUOTE),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_FirstRelativeArcIdentifier),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_SubsequentArcIdentifier),
+		PUSH_OP_WRAP(ctx,
+			PUSH_OP_SEQ_2(ctx,
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_FirstRelativeArcIdentifier),
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_SubsequentArcIdentifier)
+			)
+		),
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_DOUBLE_QUOTE)
 	);
 	if (RUN_OP(ctx, token, cst)) {
@@ -4768,10 +4853,12 @@ static bool __asn1_v2_parse_RelativeOIDComponentsList(t_asn_v2_parser_ctx *ctx, 
 static bool __asn1_v2_parse_RelativeOIDValue(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *token, t_asn_v2_node **cst)
 {
 	// "{" RelativeOIDComponentsList "}"
-	PUSH_OP_SEQ_3(ctx,
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_RelativeOIDComponentsList),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+	PUSH_OP_WRAP(ctx,
+		PUSH_OP_SEQ_3(ctx,
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_RelativeOIDComponentsList),
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+		)
 	);
 	if (RUN_OP(ctx, token, cst)) {
 		return true;
@@ -4796,10 +4883,12 @@ static bool __asn1_v2_parse_ComponentValueList(t_asn_v2_parser_ctx *ctx, t_asn_v
 static bool __asn1_v2_parse_SequenceValue(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *token, t_asn_v2_node **cst)
 {
 	// "{" ComponentValueList "}" | "{" "}"
-	PUSH_OP_SEQ_3(ctx,
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
-		PUSH_OP_OPTIONAL(ctx, PUSH_OP_CALL(ctx, __asn1_v2_parse_ComponentValueList)),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+	PUSH_OP_WRAP(ctx,
+		PUSH_OP_SEQ_3(ctx,
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
+			PUSH_OP_OPTIONAL(ctx, PUSH_OP_CALL(ctx, __asn1_v2_parse_ComponentValueList)),
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+		)
 	);
 	if (RUN_OP(ctx, token, cst)) {
 		return true;
@@ -4834,15 +4923,17 @@ static bool __asn1_v2_parse_NamedValueList(t_asn_v2_parser_ctx *ctx, t_asn_v2_to
 static bool __asn1_v2_parse_SequenceOfValue(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *token, t_asn_v2_node **cst)
 {
 	// "{" ValueList "}" | "{" NamedValueList "}" | "{" "}"
-	PUSH_OP_SEQ_3(ctx,
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
-		PUSH_OP_OPTIONAL(ctx,
-			PUSH_OP_CHOICE(ctx,
-				PUSH_OP_CALL(ctx, __asn1_v2_parse_ValueList),
-				PUSH_OP_CALL(ctx, __asn1_v2_parse_NamedValueList)
-			)
-		),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+	PUSH_OP_WRAP(ctx,
+		PUSH_OP_SEQ_3(ctx,
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
+			PUSH_OP_OPTIONAL(ctx,
+				PUSH_OP_CHOICE(ctx,
+					PUSH_OP_CALL(ctx, __asn1_v2_parse_ValueList),
+					PUSH_OP_CALL(ctx, __asn1_v2_parse_NamedValueList)
+				)
+			),
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+		)
 	);
 	if (RUN_OP(ctx, token, cst)) {
 		return true;
@@ -4857,10 +4948,12 @@ static bool __asn1_v2_parse_XMLSequenceOfValue(t_asn_v2_parser_ctx *ctx, t_asn_v
 static bool __asn1_v2_parse_SetValue(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *token, t_asn_v2_node **cst)
 {
 	// "{" ComponentValueList "}" | "{" "}"
-	PUSH_OP_SEQ_3(ctx,
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
-		PUSH_OP_OPTIONAL(ctx, PUSH_OP_CALL(ctx, __asn1_v2_parse_ComponentValueList)),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+	PUSH_OP_WRAP(ctx,
+		PUSH_OP_SEQ_3(ctx,
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
+			PUSH_OP_OPTIONAL(ctx, PUSH_OP_CALL(ctx, __asn1_v2_parse_ComponentValueList)),
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+		)
 	);
 	if (RUN_OP(ctx, token, cst)) {
 		return true;
@@ -4875,13 +4968,17 @@ static bool __asn1_v2_parse_XMLSetValue(t_asn_v2_parser_ctx *ctx, t_asn_v2_token
 static bool __asn1_v2_parse_SetOfValue(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *token, t_asn_v2_node **cst)
 {
 	// "{" ValueList "}" | "{" NamedValueList "}" | "{" "}"
-	PUSH_OP_SEQ_3(ctx,
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
-		PUSH_OP_OPTIONAL(ctx, PUSH_OP_CHOICE(ctx,
-			PUSH_OP_CALL(ctx, __asn1_v2_parse_ValueList),
-			PUSH_OP_CALL(ctx, __asn1_v2_parse_NamedValueList)
-		)),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+	PUSH_OP_WRAP(ctx,
+		PUSH_OP_SEQ_3(ctx,
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
+			PUSH_OP_OPTIONAL(ctx,
+				PUSH_OP_CHOICE(ctx,
+					PUSH_OP_CALL(ctx, __asn1_v2_parse_ValueList),
+					PUSH_OP_CALL(ctx, __asn1_v2_parse_NamedValueList)
+				)
+			),
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+		)
 	);
 	if (RUN_OP(ctx, token, cst)) {
 		return true;
@@ -5326,16 +5423,20 @@ static bool __asn1_v2_parse_MultipleTypeConstraints(t_asn_v2_parser_ctx *ctx, t_
 	// FullSpecification | PartialSpecification
 	// FullSpecification ::= "{" TypeConstraints "}"
 	// PartialSpecification ::= "{" "..." "," TypeConstraints "}"
-	PUSH_OP_SEQ_4(ctx,
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
-		PUSH_OP_OPTIONAL(ctx,
+	PUSH_OP_WRAP(ctx,
+		PUSH_OP_SEQ_3(ctx,
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
 			PUSH_OP_SEQ_2(ctx,
-				PUSH_OP_CALL(ctx, __asn1_v2_parse_token_ELLIPSIS),
-				PUSH_OP_CALL(ctx, __asn1_v2_parse_token_COMMA)
-			)
-		),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_TypeConstraints),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+				PUSH_OP_OPTIONAL(ctx,
+					PUSH_OP_SEQ_2(ctx,
+						PUSH_OP_CALL(ctx, __asn1_v2_parse_token_ELLIPSIS),
+						PUSH_OP_CALL(ctx, __asn1_v2_parse_token_COMMA)
+					)
+				),
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_TypeConstraints)
+			),
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+		)
 	);
 	if (RUN_OP(ctx, token, cst)) {
 		return true;
@@ -5669,10 +5770,12 @@ static bool __asn1_v2_parse_ElementSetSpecs(t_asn_v2_parser_ctx *ctx, t_asn_v2_t
 static bool __asn1_v2_parse_ValueSet(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *token, t_asn_v2_node **cst)
 {
 	// "{" ElementSetSpecs "}"
-	PUSH_OP_SEQ_3(ctx,
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_ElementSetSpecs),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+	PUSH_OP_WRAP(ctx,
+		PUSH_OP_SEQ_3(ctx,
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_ElementSetSpecs),
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+		)
 	);
 	if (RUN_OP(ctx, token, cst)) {
 		return true;
@@ -5846,7 +5949,9 @@ static bool __asn1_v2_parse_OptionalGroup(t_asn_v2_parser_ctx *ctx, t_asn_v2_tok
 	// "[" TokenOrGroupSpec empty + "]"
 	PUSH_OP_SEQ_3(ctx,
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_SQUARE_BRKT),
-		PUSH_OP_SEQ_OF(ctx, __asn1_v2_parse_TokenOrGroupSpec),
+		PUSH_OP_WRAP(ctx,
+			PUSH_OP_SEQ_OF(ctx, __asn1_v2_parse_TokenOrGroupSpec)
+		),
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_SQUARE_BRKT)
 	);
 	if (RUN_OP(ctx, token, cst)) {
@@ -5871,10 +5976,12 @@ static bool __asn1_v2_parse_TokenOrGroupSpec(t_asn_v2_parser_ctx *ctx, t_asn_v2_
 static bool __asn1_v2_parse_SyntaxList(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *token, t_asn_v2_node **cst)
 {
 	// "{" TokenOrGroupSpec empty + "}"
-	PUSH_OP_SEQ_3(ctx,
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
-		PUSH_OP_SEQ_OF(ctx, __asn1_v2_parse_TokenOrGroupSpec),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+	PUSH_OP_WRAP(ctx,
+		PUSH_OP_SEQ_3(ctx,
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
+			PUSH_OP_SEQ_OF(ctx, __asn1_v2_parse_TokenOrGroupSpec),
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+		)
 	);
 	if (RUN_OP(ctx, token, cst)) {
 		return true;
@@ -6227,11 +6334,15 @@ static bool __asn1_v2_parse_FieldSpecList(t_asn_v2_parser_ctx *ctx, t_asn_v2_tok
 static bool __asn1_v2_parse_ObjectClassDefn(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *token, t_asn_v2_node **cst)
 {
 	// CLASS "{" FieldSpec "," + "}" WithSyntaxSpec?
-	PUSH_OP_SEQ_5(ctx,
+	PUSH_OP_SEQ_3(ctx,
 		PUSH_OP_CALL(ctx, __asn1_v2_parse_keyword_CLASS),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_FieldSpecList),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT),
+		PUSH_OP_WRAP(ctx,
+			PUSH_OP_SEQ_3(ctx,
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_FieldSpecList),
+				PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+			)
+		),
 		PUSH_OP_OPTIONAL(ctx, PUSH_OP_CALL(ctx, __asn1_v2_parse_WithSyntaxSpec))
 	);
 	if (RUN_OP(ctx, token, cst)) {
@@ -6310,23 +6421,13 @@ static bool __asn1_v2_parse_DefinedSyntaxTokenList(t_asn_v2_parser_ctx *ctx, t_a
 static bool __asn1_v2_parse_DefinedSyntax(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *token, t_asn_v2_node **cst)
 {
 	// "{" DefinedSyntaxToken empty * "}"
-	PUSH_OP_SEQ_3(ctx,
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
-		PUSH_OP_OPTIONAL(ctx,
-			PUSH_OP_CALL(ctx, __asn1_v2_parse_DefinedSyntaxTokenList)
-		),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+	PUSH_OP_WRAP(ctx,
+		PUSH_OP_SEQ_3(ctx,
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
+			PUSH_OP_OPTIONAL(ctx, PUSH_OP_CALL(ctx, __asn1_v2_parse_DefinedSyntaxTokenList)),
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+		)
 	);
-	if (RUN_OP(ctx, token, cst)) {
-		return true;
-	}
-	return false;
-}
-
-static bool __asn1_v2_parse_FieldSettingList(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *token, t_asn_v2_node **cst)
-{
-	// FieldSetting | FieldSetting "," FieldSettingList
-	PUSH_OP_SEQ_OF_DELIMITED(ctx, __asn1_v2_parse_FieldSetting, __asn1_v2_parse_token_COMMA);
 	if (RUN_OP(ctx, token, cst)) {
 		return true;
 	}
@@ -6336,15 +6437,11 @@ static bool __asn1_v2_parse_FieldSettingList(t_asn_v2_parser_ctx *ctx, t_asn_v2_
 static bool __asn1_v2_parse_DefaultSyntax(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *token, t_asn_v2_node **cst)
 {
 	// "{" FieldSetting "," * "}"
-	PUSH_OP_CHOICE(ctx,
-		PUSH_OP_SEQ_2(ctx,
-			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
-			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
-		),
+	PUSH_OP_WRAP(ctx,
 		PUSH_OP_SEQ_3(ctx,
 			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
 			PUSH_OP_OPTIONAL(ctx,
-				PUSH_OP_CALL(ctx, __asn1_v2_parse_FieldSettingList)
+				PUSH_OP_SEQ_OF_DELIMITED(ctx, __asn1_v2_parse_FieldSetting, __asn1_v2_parse_token_COMMA)
 			),
 			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
 		)
@@ -6463,10 +6560,12 @@ static bool __asn1_v2_parse_ObjectSetSpec(t_asn_v2_parser_ctx *ctx, t_asn_v2_tok
 static bool __asn1_v2_parse_ObjectSet(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *token, t_asn_v2_node **cst)
 {
 	// "{" ObjectSetSpec "}"
-	PUSH_OP_SEQ_3(ctx,
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_ObjectSetSpec),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+	PUSH_OP_WRAP(ctx,
+		PUSH_OP_SEQ_3(ctx,
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_ObjectSetSpec),
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+		)
 	);
 	if (RUN_OP(ctx, token, cst)) {
 		return true;
@@ -6506,23 +6605,15 @@ static bool __asn1_v2_parse_ActualParameter(t_asn_v2_parser_ctx *ctx, t_asn_v2_t
 	return false;
 }
 
-static bool __asn1_v2_parse_ActualParameters(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *token, t_asn_v2_node **cst)
-{
-	// Parameter | Parameter "," Parameters
-	PUSH_OP_SEQ_OF_DELIMITED(ctx, __asn1_v2_parse_ActualParameter, __asn1_v2_parse_token_COMMA);
-	if (RUN_OP(ctx, token, cst)) {
-		return true;
-	}
-	return false;
-}
-
 static bool __asn1_v2_parse_ActualParameterList(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *token, t_asn_v2_node **cst)
 {
 	// "{" ActualParameter "," + "}"
-	PUSH_OP_SEQ_3(ctx,
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_ActualParameters),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+	PUSH_OP_WRAP(ctx,
+		PUSH_OP_SEQ_3(ctx,
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
+			PUSH_OP_SEQ_OF_DELIMITED(ctx, __asn1_v2_parse_ActualParameter, __asn1_v2_parse_token_COMMA),
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+		)
 	);
 	if (RUN_OP(ctx, token, cst)) {
 		return true;
@@ -6637,13 +6728,16 @@ static bool __asn1_v2_parse_SimpleDefinedType(t_asn_v2_parser_ctx *ctx, t_asn_v2
 static bool __asn1_v2_parse_ParameterizedReference(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *token, t_asn_v2_node **cst)
 {
 	// Reference | Reference "{" "}"
-	PUSH_OP_CHOICE(ctx,
-		PUSH_OP_SEQ_3(ctx,
-			PUSH_OP_CALL(ctx, __asn1_v2_parse_Reference),
-			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
-			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
-		),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_Reference)
+	PUSH_OP_SEQ_2(ctx,
+		PUSH_OP_CALL(ctx, __asn1_v2_parse_Reference),
+		PUSH_OP_OPTIONAL(ctx,
+			PUSH_OP_WRAP(ctx,
+				PUSH_OP_SEQ_2(ctx,
+					PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
+					PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+				)
+			)
+		)
 	);
 	if (RUN_OP(ctx, token, cst)) {
 		return true;
@@ -6714,23 +6808,15 @@ static bool __asn1_v2_parse_Parameter(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *
 	return false;
 }
 
-static bool __asn1_v2_parse_Parameters(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *token, t_asn_v2_node **cst)
-{
-	// Parameter | Parameter "," Parameters
-	PUSH_OP_SEQ_OF_DELIMITED(ctx, __asn1_v2_parse_Parameter, __asn1_v2_parse_token_COMMA);
-	if (RUN_OP(ctx, token, cst)) {
-		return true;
-	}
-	return false;
-}
-
 static bool __asn1_v2_parse_ParameterList(t_asn_v2_parser_ctx *ctx, t_asn_v2_token *token, t_asn_v2_node **cst)
 {
 	// "{" Parameter "," + "}"
-	PUSH_OP_SEQ_3(ctx,
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_Parameters),
-		PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+	PUSH_OP_WRAP(ctx,
+		PUSH_OP_SEQ_3(ctx,
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_L_CURLY_BRKT),
+			PUSH_OP_SEQ_OF_DELIMITED(ctx, __asn1_v2_parse_Parameter, __asn1_v2_parse_token_COMMA),
+			PUSH_OP_CALL(ctx, __asn1_v2_parse_token_R_CURLY_BRKT)
+		)
 	);
 	if (RUN_OP(ctx, token, cst)) {
 		return true;
