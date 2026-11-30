@@ -2282,7 +2282,7 @@ static int	__der_v2_encode_set(uint8_t **encoded, size_t *size, const t_der_v2_t
 		size_t list_size = elements.size;
 		t_ostring tmp = {0};
 		bool ok = false;
-		for (size_t i = 0; i < list_size; i++) {
+		for (size_t j = 0; j < list_size; j++) {
 			// Borrow element metadata from the list.
 			t_der_v2_component *element = ft_list_pop_ref(&elements);
 			SSL_LOG(TRACE, "set: element: id=%s", element->id);
