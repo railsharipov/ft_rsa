@@ -20,7 +20,7 @@ DEPFLAGS = -MT $@ -MMD -MP -MF $(DEP_DIR)/$*.d
 
 .PHONY: all debug sanitize test sanitize_test test_bin clean fclean re
 
-all: CFLAGS := -O3 -std=c23 -Wall -Wfatal-errors -I./include -I./libs
+all: CFLAGS := -O2 -DNDEBUG -std=c23 -Wall -Wfatal-errors -I./include -I./libs
 all: $(NAME)
 
 debug: CFLAGS := -O0 -g -std=c23 -Wall -Wfatal-errors -Werror=switch -Werror=switch-enum -Wimplicit-fallthrough -Wno-unused-function -Wshadow -I./include -I./libs
