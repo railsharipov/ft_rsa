@@ -26,6 +26,9 @@
 # define UNEXPECTED_ERROR		"unexpected error"
 # define NOT_IMPLEMENTED_ERROR	"not implemented"
 
+#define SSL_ABORT() do{SSL_LOG(CRIT, "aborted"); (void)io_v2_flush(&io_v2_buffered_stderr_writer); abort();}while(0)
+#define SSL_ASSERT(EXPR) do{if(!(EXPR)){SSL_LOG(CRIT, "assert failed: (" #EXPR ")"); (void)io_v2_flush(&io_v2_buffered_stderr_writer); abort();}}while(0)
+
 # define NONE	0
 
 enum e_ssl_status {
