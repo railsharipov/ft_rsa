@@ -499,17 +499,17 @@ static void __asn1_v2_node_overwrite_parser_info(t_asn_v2_node *node, const char
 	node->parser = __asn1_v2_strip_parse_func_prefix(func_name);
 }
 
-static void __asn1_v2_node_add_child(t_asn_v2_node *root, t_asn_v2_node *child)
+static void __asn1_v2_node_add_children(t_asn_v2_node *root, t_asn_v2_node *children)
 {
 	t_node_v2 *node = root->base.nodes;
 	if (NULL == node) {
-		root->base.nodes = &child->base;
+		root->base.nodes = &children->base;
 		return;
 	}
 	while (node && node->next) {
 		node = node->next;
 	}
-	node->next = &child->base;
+	node->next = &children->base;
 }
 
 static void __asn1_v2_node_move_children(t_asn_v2_node *dst, t_asn_v2_node *src)
@@ -1171,7 +1171,7 @@ static inline bool __asn1_v2_parser_op_run(t_asn_v2_parser_ctx *ctx, const char 
 			/* op_1 && [op_2 && [op_3 && [...]]] */
 			t_asn_v2_token old_token = *token;
 			bool old_done = ctx->params.done;
-			t_list list = {0};
+			t_asn_v2_node *root = asn1_v2_node_create();
 
 			// Push SEQUENCE op back to the top of the stack.
 			__asn1_v2_parser_op_push_sequence(ctx);
@@ -1187,9 +1187,7 @@ static inline bool __asn1_v2_parser_op_run(t_asn_v2_parser_ctx *ctx, const char 
 				inode = NULL;
 				bi = __asn1_v2_parser_op_run(ctx, name, token, &inode);
 				if (bi) {
-					for (t_node_v2 *n = &inode->base; n != NULL; n = n->next) {
-						ft_list_append(&list, n);
-					}
+					__asn1_v2_node_add_children(root, inode);
 				}
 				b = b && bi;
 				if (!b) {
@@ -1204,22 +1202,21 @@ static inline bool __asn1_v2_parser_op_run(t_asn_v2_parser_ctx *ctx, const char 
 			inode = NULL;
 			bi = __asn1_v2_parser_op_run(ctx, name, token, &inode);
 			if (bi) {
-				for (t_node_v2 *n = &inode->base; n != NULL; n = n->next) {
-					ft_list_append(&list, n);
-				}
+				__asn1_v2_node_add_children(root, inode);
 			}
 			b = b && bi;
 
 			ctx->params.done = old_done;
 
 			if (b) {
-				if (list.size > 0) {
-					*node = container_of(list.first, t_asn_v2_node, base);
+				if (NULL != root->base.nodes) {
+					*node = container_of(root->base.nodes, t_asn_v2_node, base);
 				}
+				asn1_v2_node_delete(root);
 				goto label_ok;
 			}
 			SSL_ASSERT(*node == NULL);
-			ft_list_clear(&list, __asn1_v2_tree_delete_adapter);
+			asn1_v2_tree_delete(root);
 			*token = old_token;
 			goto label_error;
 		}
@@ -1316,7 +1313,7 @@ static inline bool __asn1_v2_parser_op_run(t_asn_v2_parser_ctx *ctx, const char 
 		}
 		case ASN_V2_PARSER_OP_KIND_REPEAT: {
 			/* op[, op[, op[...]]] */
-			t_list list = {0};
+			t_asn_v2_node *root = asn1_v2_node_create();
 			t_asn_v2_token old_token = *token;
 			bool b = true;
 			size_t count = 0;
@@ -1327,9 +1324,7 @@ static inline bool __asn1_v2_parser_op_run(t_asn_v2_parser_ctx *ctx, const char 
 				__asn1_v2_parser_ctx_copy(ctx, &rctx);
 				b = __asn1_v2_parser_op_run(&rctx, name, token, &inode);
 				if (b) {
-					for (t_node_v2 *n = &inode->base; n != NULL; n = n->next) {
-						ft_list_append(&list, n);
-					}
+					__asn1_v2_node_add_children(root, inode);
 					count++;
 					if (asn1_v2_token_eq(*token, old_token)) {
 						// No progress: optional or empty token was parsed.
@@ -1341,12 +1336,13 @@ static inline bool __asn1_v2_parser_op_run(t_asn_v2_parser_ctx *ctx, const char 
 				}
 			}
 			if (count > 0) {
-				if (list.size > 0) {
-					*node = container_of(list.first, t_asn_v2_node, base);
+				if (NULL != root->base.nodes) {
+					*node = container_of(root->base.nodes, t_asn_v2_node, base);
 				}
+				asn1_v2_node_delete(root);
 				goto label_ok;
 			}
-			ft_list_clear(&list, __asn1_v2_tree_delete_adapter);
+			asn1_v2_tree_delete(root);
 			*token = old_token;
 			goto label_error;
 		}
@@ -1422,451 +1418,6 @@ label_error:
 label_ok:
 	return true;
 }
-
-// static inline bool __asn1_v2_parser_op_run(t_asn_v2_parser_ctx *ctx, const char *name, t_asn_v2_token *token, t_asn_v2_node **node)
-// {
-// 	__running_chksum++;
-//
-// 	t_asn_v2_parser_op op = __asn1_v2_parser_op_pop(ctx);
-//
-// 	switch (op.kind) {
-// 	case ASN_V2_PARSER_OP_KIND_CALL: {
-// 		t_asn_v2_parser_func func = __asn1_v2_parser_call_pop(ctx);
-// 		t_asn_v2_token call_token = *token;
-// 		bool has_tokens = (call_token.kind != ASN_V2_TOKEN_KIND_EOF);
-//
-// 		if (ctx->params.done || !has_tokens) {
-// 			goto label_error;
-// 		}
-// 		{
-// 			char cbuf[1024];
-// 			SSL_LOG(TRACE, "%*sCALL : %s => %s --- [%s]", ctx->params.depth, "", name, func.name, asn1_v2_token_dumpb(*token, cbuf, sizeof(cbuf)));
-// 		}
-//
-// 		bool call_result = false;
-//
-// 		uintptr_t p = __asn1_v2_token_history_get(token->idx, __cur_func_addr);
-// 		if (p != 0x0 && p == (uintptr_t)func.call) {
-// 			char cbuf[1024];
-// 			SSL_LOG(CRIT, "call cycle at token: %s, call: %s => %s", asn1_v2_token_dumpb(*token, cbuf, sizeof(cbuf)), name, func.name);
-// 			SSL_LOG(CRIT, "call stack dump:");
-// 			__asn1_v2_call_stack_dump();
-// 			SSL_ABORT();
-// 		}
-// 		else {
-// 			__asn1_v2_call_history_entry_push(*token, func.name);
-// 			(void)__asn1_v2_token_history_set(token->idx, __cur_func_addr, (uintptr_t)func.call);
-//
-// 			t_asn_v2_parser_ctx call_ctx = {0};
-// 			__asn1_v2_parser_ctx_copy_params(ctx, &call_ctx);
-//
-// 			call_result = __asn1_v2_parser_func_call(&call_ctx, name, &call_token, node, func);
-//
-// 			(void)__asn1_v2_token_history_unset(token->idx, __cur_func_addr);
-// 			__asn1_v2_call_history_entry_pop();
-//
-// 			if (call_result) {
-// 				*token = call_token;
-// 			}
-// 		}
-//
-// 		if (call_result) goto label_ok;
-// 		goto label_error;
-// 	}
-// 	case ASN_V2_PARSER_OP_KIND_SEQUENCE: {
-// 		/* op_1 && [op_2 && [op_3 && [...]]] */
-// 		t_asn_v2_token old_token = *token;
-// 		bool old_done = ctx->params.done;
-// 		t_asn_v2_node *root = __asn1_v2_node_create_list();
-//
-// 		// Push SEQUENCE op back to the top of the stack.
-// 		__asn1_v2_parser_op_push_sequence(ctx);
-//
-// 		bool b = true;
-// 		bool bi = false;
-// 		t_asn_v2_node *icst = NULL;
-// 		t_asn_v2_parser_op *iop = __asn1_v2_parser_op_peek(ctx);
-//
-// 		if (__global_flags.alternative) {
-// 			// Explore alternative paths (different choices).
-// 			// We are here because upstream parser requested other possible matches if any.
-// 			// NOTE: Each CHOICE has a state that keeps previously selected choice for a given path.
-// 			while (iop->kind == ASN_V2_PARSER_OP_KIND_SEQUENCE) {
-// 				__asn1_v2_parser_op_pop(ctx);
-//
-// 				icst = NULL;
-// 				bi = __asn1_v2_parser_op_run(ctx, name, token, &icst);
-// 				if (bi) {
-// 					__asn1_v2_node_add_child(root, icst);
-// 				}
-// 				b = b && bi;
-// 				if (!b) {
-// 					// Fail fast.
-// 					ctx->params.done = true;
-// 				}
-// 				iop = __asn1_v2_parser_op_peek(ctx);
-// 				SSL_ASSERT(iop != NULL);
-// 			}
-//
-// 			// Handle last op in the sequence.
-// 			icst = NULL;
-// 			bi = __asn1_v2_parser_op_run(ctx, name, token, &icst);
-// 			if (bi) {
-// 				__asn1_v2_node_add_child(root, icst);
-// 			}
-// 			b = b && bi;
-// 		}
-//
-// 		else /* if (!__global_flags.alternative) */ {
-// 			// Parse with lookahead.
-// 			// Retry previous OP using alternative path if lookahead fails.
-// 			// NOTE: Each CHOICE has a state that keeps previously selected choice for a given path.
-// 			t_asn_v2_parser_ctx ctx_snapshot;
-// 			t_asn_v2_token token_snapshot;
-// 			bool retry = false;
-// 			int retries = 0;
-//
-// 			while (iop->kind == ASN_V2_PARSER_OP_KIND_SEQUENCE) {
-// 				// If we are done we should never need to rollback.
-// 				if (!ctx->params.done) {
-// 					token_snapshot = *token;
-// 					__asn1_v2_parser_ctx_copy(ctx, &ctx_snapshot);
-// 				}
-// 				__asn1_v2_parser_op_pop(ctx);
-//
-// 				__global_flags.alternative = false;
-// 				__global_flags.rerouted = false;
-//
-// 				if (retry) {
-// 					SSL_LOG(TRACE, "retry parsing #%d: origin checksum: %#x, parser: %s", retry, __running_chksum, name);
-//
-// 					__global_flags.alternative = true;
-// 					icst = NULL;
-// 					bi = __asn1_v2_parser_op_run(ctx, name, token, &icst);
-// 					if (bi) {
-// 						if (!__global_flags.rerouted) {
-// 							// Downstream did not fulfill reroute request.
-// 							// This means all paths have already been explored in the downstream.
-// 							// Give up.
-// 							bi = false;
-// 							asn1_v2_tree_delete(icst);
-// 						}
-// 					}
-// 				}
-// 				else {
-// 					icst = NULL;
-// 					bi = __asn1_v2_parser_op_run(ctx, name, token, &icst);
-// 				}
-//
-// 				__global_flags.alternative = false;
-// 				__global_flags.rerouted = false;
-//
-// 				b = b && bi;
-//
-// 				if (!b) {
-// 					// Fail fast.
-// 					ctx->params.done = true;
-// 					// Dry run remaining ops and calls.
-// 					icst = NULL;
-// 					(void)__asn1_v2_parser_op_run(ctx, name, token, &icst);
-// 					SSL_ASSERT(icst == NULL);
-// 					break;
-// 				}
-// 				else {
-// 					// Brach out and try parsing remaining tokens. Recover to previous state if parsing fails.
-// 					// If branch succeeds we are done with parsing.
-// 					t_asn_v2_node *lookahed_cst = NULL;
-// 					bi = __asn1_v2_parser_op_run(ctx, name, token, &lookahed_cst);
-//
-// 					if (bi) {
-// 						b = b && bi;
-// 						// Add node from previous successful run.
-// 						__asn1_v2_node_add_child(root, icst);
-// 						// Then append all remaining nodes that must have been parsed by lookahed.
-// 						__asn1_v2_node_add_child(root, lookahed_cst);
-// 						// We are done with parsing of the sequence.
-// 						break;
-// 					}
-// 					else {
-// 						SSL_ASSERT(NULL != icst);
-// 						asn1_v2_tree_delete(icst);
-//
-// 						if (retries > 100) {
-// 							SSL_LOG(CRIT, "fatal: max retries limit reached");
-// 							SSL_LOG(CRIT, "call stack dump:");
-// 							__asn1_v2_call_stack_dump();
-// 							SSL_ABORT();
-// 						}
-// 						else {
-// 							// Recover ctx to the state before last run.
-// 							*token = token_snapshot;
-// 							__asn1_v2_parser_ctx_copy(&ctx_snapshot, ctx);
-// 							retries++;
-// 							retry = true;
-// 						}
-// 					}
-// 				}
-// 				iop = __asn1_v2_parser_op_peek(ctx);
-// 				SSL_ASSERT(NULL != iop);
-// 			}
-// 		}
-// 		ctx->params.done = old_done;
-//
-// 		if (b) {
-// 			t_node_v2 *nodes = root->base.nodes;
-// 			root->base.nodes = NULL;
-// 			if (NULL != nodes) {
-// 				*node = container_of(nodes, t_asn_v2_node, base);
-// 			}
-// 			asn1_v2_node_delete(root);
-// 			goto label_ok;
-// 		}
-// 		SSL_ASSERT(*node == NULL);
-// 		asn1_v2_tree_delete(root);
-// 		*token = old_token;
-// 		goto label_error;
-// 	}
-// 	case ASN_V2_PARSER_OP_KIND_CHOICE: {
-// 		/* op_1 || [op_2 || [op_3 || [...]]] */
-// 		// Push CHOICE op back to the top of the stack.
-// 		__asn1_v2_parser_op_push_choice(ctx);
-//
-// 		t_asn_v2_token old_token = *token;
-// 		bool old_done = ctx->params.done;
-// 		t_asn_v2_node *choice = NULL;
-// 		t_asn_v2_node *icst = NULL;
-// 		int chosen_idx = -1;
-// 		int cur_idx = 0;
-// 		bool b = false;
-// 		bool bi = false;
-//
-// 		// The request to choose other alternative may come from upstream.
-// 		// If CHOICE op is ran again on the same token and through the same path we may choose next matching alternative.
-// 		if (__global_flags.alternative) {
-// 			chosen_idx = __asn1_v2_choice_history_get(token->idx); // Will return -1 if never ran before.
-// 		}
-//
-// 		t_asn_v2_parser_op *iop = __asn1_v2_parser_op_peek(ctx);
-// 		while (iop->kind == ASN_V2_PARSER_OP_KIND_CHOICE) {
-// 			__asn1_v2_parser_op_pop(ctx);
-//
-// 			icst = NULL;
-// 			bi = __asn1_v2_parser_op_run(ctx, name, token, &icst);
-// 			if (bi) {
-// 				// Downstream may have chosen to go different path.
-// 				if (__global_flags.alternative
-// 					&& !__global_flags.rerouted // If downstream has already chosen a different path we must not do that again.
-// 				) {
-// 					if (cur_idx > chosen_idx) {
-// 						SSL_LOG(TRACE, "found alternative parsing path: origin checksum: %#x, parser: %s", __running_chksum, name);
-// 						__global_flags.rerouted = true;
-// 						ctx->params.done = true;
-// 						chosen_idx = cur_idx;
-// 						choice = icst;
-// 						// Remember the choice we've made this time for this origin.
-// 						(void)__asn1_v2_choice_history_reset(old_token.idx, chosen_idx);
-// 					}
-// 					else {
-// 						// We must have already explored this call path.
-// 						bi = false;
-// 						SSL_ASSERT(NULL != icst);
-// 						asn1_v2_tree_delete(icst);
-// 					}
-// 				}
-// 				else {
-// 					ctx->params.done = true;
-// 					chosen_idx = cur_idx;
-// 					choice = icst;
-// 					// Set the choice we've made if we haven't done that already.
-// 					(void)__asn1_v2_choice_history_set(old_token.idx, chosen_idx);
-// 				}
-// 			}
-// 			b = b || bi;
-//
-// 			iop = __asn1_v2_parser_op_peek(ctx);
-// 			SSL_ASSERT(iop != NULL);
-// 			cur_idx++;
-// 		}
-//
-// 		// Run last op.
-// 		icst = NULL;
-// 		bi = __asn1_v2_parser_op_run(ctx, name, token, &icst);
-// 		if (bi) {
-// 			// Downstream may have chosen to go different path.
-// 			if (__global_flags.alternative
-// 				&& !__global_flags.rerouted // If downstream has already chosen a different path we must not do that again.
-// 			) {
-// 				if (cur_idx > chosen_idx) {
-// 					SSL_LOG(TRACE, "found alternative parsing path: origin checksum: %#x, parser: %s", __running_chksum, name);
-// 					__global_flags.rerouted = true;
-// 					ctx->params.done = true;
-// 					chosen_idx = cur_idx;
-// 					choice = icst;
-// 					// Remember the choice we've made this time for this origin.
-// 					(void)__asn1_v2_choice_history_reset(old_token.idx, chosen_idx);
-// 				}
-// 				else {
-// 					// We must have already explored this call path.
-// 					bi = false;
-// 					SSL_ASSERT(NULL != icst);
-// 					asn1_v2_tree_delete(icst);
-// 				}
-// 			}
-// 			else {
-// 				ctx->params.done = true;
-// 				chosen_idx = cur_idx;
-// 				choice = icst;
-// 				// Set the choice we've made if we haven't done that already.
-// 				(void)__asn1_v2_choice_history_set(old_token.idx, chosen_idx);
-// 			}
-// 		}
-// 		b = b || bi;
-// 		ctx->params.done = old_done;
-//
-// 		if (b) {
-// 			*node = choice;
-// 			goto label_ok;
-// 		}
-// 		SSL_ASSERT(choice == NULL);
-// 		SSL_ASSERT(*node == NULL);
-// 		*token = old_token;
-// 		goto label_error;
-// 	}
-// 	case ASN_V2_PARSER_OP_KIND_OPTIONAL: {
-// 		/* op || TRUE */
-// 		bool b = __asn1_v2_parser_op_run(ctx, name, token, node);
-// 		if (ctx->params.done) {
-// 			SSL_ASSERT(!b && *node == NULL);
-// 			goto label_error;
-// 		}
-// 		if (!b) {
-// 			SSL_ASSERT(*node == NULL);
-// 			*node = __asn1_v2_node_create_null();
-// 		}
-// 		goto label_ok;
-// 	}
-// 	case ASN_V2_PARSER_OP_KIND_OR_EMPTY: {
-// 		/* op || TRUE */
-// 		bool b = __asn1_v2_parser_op_run(ctx, name, token, node);
-// 		if (ctx->params.done) {
-// 			SSL_ASSERT(!b && *node == NULL);
-// 			goto label_error;
-// 		}
-// 		if (!b) {
-// 			SSL_ASSERT(*node == NULL);
-// 			*node = __asn1_v2_node_create_empty();
-// 		}
-// 		goto label_ok;
-// 	}
-// 	case ASN_V2_PARSER_OP_KIND_REPEAT: {
-// 		/* op[, op[, op[...]]] */
-// 		t_asn_v2_node *root = __asn1_v2_node_create_list();
-// 		t_asn_v2_token old_token = *token;
-// 		bool b = true;
-// 		size_t count = 0;
-// 		while (b) {
-// 			old_token = *token;
-// 			t_asn_v2_node *icst = NULL;
-// 			t_asn_v2_parser_ctx rctx;
-// 			__asn1_v2_parser_ctx_copy(ctx, &rctx);
-// 			b = __asn1_v2_parser_op_run(&rctx, name, token, &icst);
-// 			if (b) {
-// 				__asn1_v2_node_add_child(root, icst);
-// 				count++;
-// 				if (asn1_v2_token_eq(*token, old_token)) {
-// 					// No progress: optional or empty token was parsed.
-// 					break;
-// 				}
-// 			} else {
-// 				SSL_ASSERT(icst == NULL);
-// 			}
-// 		}
-// 		if (count > 0) {
-// 			t_node_v2 *nodes = root->base.nodes;
-// 			root->base.nodes = NULL;
-// 			if (NULL != nodes) {
-// 				*node = container_of(nodes, t_asn_v2_node, base);
-// 			}
-// 			asn1_v2_node_delete(root);
-// 			goto label_ok;
-// 		}
-// 		asn1_v2_tree_delete(root);
-// 		*token = old_token;
-// 		goto label_error;
-// 	}
-// 	case ASN_V2_PARSER_OP_KIND_UNWRAP: {
-// 		/* [op_1, op_2, ...] => op_1, op_2, ... */
-// 		t_asn_v2_node *wrapped = NULL;
-// 		bool b = __asn1_v2_parser_op_run(ctx, name, token, &wrapped);
-// 		if (b) {
-// 			if (NULL != wrapped->base.nodes) {
-// 				*node = container_of(wrapped->base.nodes, t_asn_v2_node, base);
-// 				wrapped->base.nodes = NULL;
-// 				asn1_v2_tree_delete(wrapped);
-// 			}
-// 			else {
-// 				*node = wrapped;
-// 			}
-// 			goto label_ok;
-// 		}
-// 		goto label_error;
-// 	}
-// 	case ASN_V2_PARSER_OP_KIND_WRAP: {
-// 		/* op_1, op_2, ... => [op_1, op_2, ...] */
-// 		t_asn_v2_node *to_wrap = NULL;
-// 		bool b = __asn1_v2_parser_op_run(ctx, name, token, &to_wrap);
-// 		if (b) {
-// 			*node = __asn1_v2_node_create_wrap();
-// 			(*node)->base.nodes = &to_wrap->base;
-// 			goto label_ok;
-// 		}
-// 		goto label_error;
-// 	}
-// 	case ASN_V2_PARSER_OP_KIND_COMPACT: {
-// 		/* [op_1, op_none, op_3, ...] => [op_1, op_3, ...] */
-// 		t_list list = {0};
-// 		bool b = __asn1_v2_parser_op_run(ctx, name, token, node);
-// 		if (b) {
-// 			SSL_ASSERT(NULL != *node);
-// 			t_node_v2 *nodes = &(*node)->base;
-// 			t_node_v2 *n = nodes;
-// 			while (NULL != n) {
-// 				t_node_v2 *next = n->next;
-// 				n->next = NULL;
-// 				t_asn_v2_node *icst = container_of(n, t_asn_v2_node, base);
-// 				if (icst->kind == ASN_V2_NODE_KIND_NULL || icst->kind == ASN_V2_NODE_KIND_EMPTY) {
-// 					asn1_v2_tree_delete(icst);
-// 				} else {
-// 					ft_list_append(&list, n);
-// 				}
-// 				n = next;
-// 			}
-// 			if (list.size > 0) {
-// 				*node = container_of(list.first, t_asn_v2_node, base);
-// 			} else {
-// 				*node = __asn1_v2_node_create_null();
-// 			}
-// 			goto label_ok;
-// 		}
-// 		goto label_error;
-// 	}
-// 	case ASN_V2_PARSER_OP_KIND_NULL: {
-// 		/* dummy */
-// 		*node = __asn1_v2_node_create_null();
-// 		goto label_ok;
-// 	}
-// 	default: {
-// 		UNREACHABLE("__asn1_v2_parser_op_run");
-// 	}}
-//
-// label_error:
-// 	__running_chksum--;
-// 	return false;
-//
-// label_ok:
-// 	__running_chksum--;
-// 	return true;
-// }
 
 /*****************************************************************************/
 /*****************************************************************************/
@@ -8573,7 +8124,7 @@ static bool __asn1_v2_parse_Assignment(t_asn_v2_parser_ctx *ctx, t_asn_v2_token 
 			// SSL_ASSERT(NULL != *node);
 			// t_asn_v2_node *root = __asn1_v2_node_create_wrap();
 			// root->data_kind = ASN_V2_DATA_KIND_ASSIGNMENT;
-			// __asn1_v2_node_add_child(root, *node);
+			// __asn1_v2_node_add_children(root, *node);
 			// __asn1_v2_node_add_parser_info(root, __func__);
 			// *node = root;
 			__asn1_v2_node_add_parser_info(*node, __func__);
@@ -8593,7 +8144,7 @@ static bool __asn1_v2_parse_AssignmentList(t_asn_v2_parser_ctx *ctx, t_asn_v2_to
 		if (!__global_flags.phase_one) {
 			// SSL_ASSERT(NULL != *node);
 			// t_asn_v2_node *root = __asn1_v2_node_create_list();
-			// __asn1_v2_node_add_child(root, *node);
+			// __asn1_v2_node_add_children(root, *node);
 			// __asn1_v2_node_add_parser_info(root, __func__);
 			// *node = root;
 			__asn1_v2_node_add_parser_info(*node, __func__);
@@ -8642,7 +8193,7 @@ static bool __asn1_v2_parse_ModuleDefinition(t_asn_v2_parser_ctx *ctx, t_asn_v2_
 			// SSL_ASSERT(NULL != *node);
 			// t_asn_v2_node *root = __asn1_v2_node_create_wrap();
 			// root->data_kind = ASN_V2_DATA_KIND_MODULE_DEF;
-			// __asn1_v2_node_add_child(root, *node);
+			// __asn1_v2_node_add_children(root, *node);
 			// __asn1_v2_node_add_parser_info(root, __func__);
 			// *node = root;
 			__asn1_v2_node_add_parser_info(*node, __func__);
