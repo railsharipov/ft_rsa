@@ -90,4 +90,14 @@ static inline t_node_v2 *__asn1_v2_node_copy_adapter(const t_node_v2 *node)
 	return (&clone->base);
 }
 
+static inline void __asn1_v2_tree_delete_adapter(t_node_v2 *node)
+{
+	ft_ntree_v2_del(node, __asn1_v2_node_delete_adapter);
+}
+
+static inline t_node_v2 *__asn1_v2_tree_copy_adapter(t_node_v2 *node)
+{
+	return (ft_ntree_v2_clone(node, __asn1_v2_node_copy_adapter));
+}
+
 #endif
