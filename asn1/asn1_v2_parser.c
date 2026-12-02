@@ -1083,13 +1083,14 @@ static inline bool __asn1_v2_parser_op_run(t_asn_v2_parser_ctx *ctx, const char 
 		case ASN_V2_PARSER_OP_KIND_REPEAT: {
 			/* op[, op[, op[...]]] */
 			t_asn_v2_token token_snapshot = *token;
+			t_asn_v2_parser_ctx ctx_snapshot;
+			__asn1_v2_parser_ctx_copy(ctx, &ctx_snapshot);
 			bool b = true;
 			size_t count = 0;
 			while (b) {
 				token_snapshot = *token;
-				t_asn_v2_parser_ctx rctx;
-				__asn1_v2_parser_ctx_copy(ctx, &rctx);
-				b = __asn1_v2_parser_op_run(&rctx, name, token, node);
+				__asn1_v2_parser_ctx_copy(&ctx_snapshot, ctx);
+				b = __asn1_v2_parser_op_run(ctx, name, token, node);
 				if (b) {
 					count++;
 					if (asn1_v2_token_eq(*token, token_snapshot)) {
@@ -1315,14 +1316,15 @@ static inline bool __asn1_v2_parser_op_run(t_asn_v2_parser_ctx *ctx, const char 
 			/* op[, op[, op[...]]] */
 			t_asn_v2_node *root = asn1_v2_node_create();
 			t_asn_v2_token old_token = *token;
+			t_asn_v2_parser_ctx ctx_snapshot;
+			__asn1_v2_parser_ctx_copy(ctx, &ctx_snapshot);
 			bool b = true;
 			size_t count = 0;
 			while (b) {
 				old_token = *token;
 				t_asn_v2_node *inode = NULL;
-				t_asn_v2_parser_ctx rctx;
-				__asn1_v2_parser_ctx_copy(ctx, &rctx);
-				b = __asn1_v2_parser_op_run(&rctx, name, token, &inode);
+				__asn1_v2_parser_ctx_copy(&ctx_snapshot, ctx);
+				b = __asn1_v2_parser_op_run(ctx, name, token, &inode);
 				if (b) {
 					__asn1_v2_node_add_children(root, inode);
 					count++;
