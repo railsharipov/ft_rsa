@@ -70,7 +70,7 @@ int	cmd_asn1parse(const t_cmd *cmd)
 		}
 	}
 	else {
-		in = io_v2_stdin_reader;
+		in = &io_v2_stdin_reader;
 	}
 
 	// Sink
@@ -82,7 +82,7 @@ int	cmd_asn1parse(const t_cmd *cmd)
 		}
 	}
 	else {
-		out = io_v2_stdout_writer;
+		out = &io_v2_stdout_writer;
 	}
 
 	// Parse ASN1

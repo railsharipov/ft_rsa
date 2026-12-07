@@ -5,7 +5,7 @@
 
 #define QHT_MAX_JUMPS 32
 
-#define QHT_ABORT(MES) ((void)ft_dprintf(2, "abort: qht: %s: %s: file \"%s\", line %d\n", MES, __func__, __FILE__, __LINE__), abort())
+#define QHT_ABORT(MES) ((void)ft_dprintf(2, "\nabort: qht: %s: %s: file \"%s\", line %d\n", MES, __func__, __FILE__, __LINE__), abort())
 
 #define DEFINE_QHT(T, KTYPE, VTYPE)                                                            \
 typedef struct s_##T {                                                                         \

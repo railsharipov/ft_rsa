@@ -9,10 +9,6 @@
 #include <libft.h>
 #include <libft_v2.h>
 
-static int __trace_log_writer(const char *mes) {
-	return (ft_fprintf(&io_v2_buffered_stderr_writer, "%s\n", mes));
-}
-
 static int __log_writer(const char *mes) {
 	t_io_v2_stream *stream = &io_v2_line_stderr_writer;
 	if (!isatty(2)) {
@@ -221,9 +217,7 @@ int	main(int ac, const char **av)
 		__libft_logger->log_level_thres = LIBFT_LOG_LEVEL_DEBUG;
 	}
 	if (ft_htbl_has(cmd.opts, "--trace")) {
-		__app_logger->log_writer = __trace_log_writer;
 		__app_logger->log_level_thres = LIBFT_LOG_LEVEL_TRACE;
-		__libft_logger->log_writer = __trace_log_writer;
 		__libft_logger->log_level_thres = LIBFT_LOG_LEVEL_TRACE;
 	}
 	if (ft_htbl_has(cmd.opts, "--no-color")) {
