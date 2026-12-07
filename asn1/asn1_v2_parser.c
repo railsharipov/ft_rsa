@@ -9,7 +9,6 @@
 
 typedef struct __s_asn_v2_global_flags {
 	bool alternative;
-	// bool rerouted;
 	bool phase_one;
 } __t_asn_v2_global_flags;
 
@@ -671,54 +670,53 @@ static bool __asn1_v2_token_history_unset(size_t idx, uintptr_t p)
 /*****************************************************************************/
 /*****************************************************************************/
 
-static inline uint64_t __choice_ht_hash(uintptr_t p) { return (p); }
-static inline bool __choice_ht_eq(uintptr_t a, uintptr_t b) { return (a == b); }
+static inline uint64_t __alt_ht_hash(uintptr_t p) { return (p); }
+static inline bool __alt_ht_eq(uintptr_t a, uintptr_t b) { return (a == b); }
 
-DEFINE_QHT_HFS(choice_ht, uintptr_t, int, 1024, __choice_ht_hash, __choice_ht_eq);
+DEFINE_QHT_HFS(alt_ht, uintptr_t, int, 1024, __alt_ht_hash, __alt_ht_eq);
 
-static choice_ht *__choice_history;
-static size_t __choice_history_len;
+static alt_ht *__alt_history;
+static size_t __alt_history_len;
 
-static void __asn1_v2_choice_history_init(size_t size)
+static void __asn1_v2_alt_history_init(size_t size)
 {
-	SSL_ALLOCZ(__choice_history, size * sizeof(choice_ht));
-	__choice_history_len = size;
+	SSL_ALLOCZ(__alt_history, size * sizeof(alt_ht));
+	__alt_history_len = size;
 	return;
 }
 
-static int __asn1_v2_choice_history_get(size_t idx)
+static int __asn1_v2_alt_history_get(size_t idx)
 {
-	if (idx < __choice_history_len) {
-		choice_ht *h = __choice_history + idx;
-		return (choice_ht_get_or_default(h, __running_chksum, -1));
-N));
+	if (idx < __alt_history_len) {
+		alt_ht *h = __alt_history + idx;
+		return (alt_ht_get_or_default(h, __running_chksum, -1));
 	}
 	return (-1);
 }
 
-static bool __asn1_v2_choice_history_set(size_t idx, int choice_idx)
+static bool __asn1_v2_alt_history_set(size_t idx, int choice_idx)
 {
-	if (idx < __choice_history_len) {
-		choice_ht *h = __choice_history + idx;
-		return (choice_ht_set(h, __running_chksum, choice_idx));
+	if (idx < __alt_history_len) {
+		alt_ht *h = __alt_history + idx;
+		return (alt_ht_set(h, __running_chksum, choice_idx));
 	}
 	return false;
 }
 
-static bool __asn1_v2_choice_history_reset(size_t idx, int choice_idx)
+static bool __asn1_v2_alt_history_reset(size_t idx, int choice_idx)
 {
-	if (idx < __choice_history_len) {
-		choice_ht *h = __choice_history + idx;
-		return (choice_ht_reset(h, __running_chksum, choice_idx));
+	if (idx < __alt_history_len) {
+		alt_ht *h = __alt_history + idx;
+		return (alt_ht_reset(h, __running_chksum, choice_idx));
 	}
 	return false;
 }
 
-static bool __asn1_v2_choice_history_unset(size_t idx)
+static bool __asn1_v2_alt_history_unset(size_t idx)
 {
-	if (idx < __choice_history_len) {
-		choice_ht *h = __choice_history + idx;
-		return (choice_ht_unset(h, __running_chksum));
+	if (idx < __alt_history_len) {
+		alt_ht *h = __alt_history + idx;
+		return (alt_ht_unset(h, __running_chksum));
 	}
 	return false;
 }
@@ -885,7 +883,7 @@ static inline bool __asn1_v2_parser_op_run(t_asn_v2_parser_ctx *ctx, const char 
 
 					// Recall index at which we found alternative path last time.
 					// Will return -1 if no alternatives were explored before.
-					int alt_idx = __asn1_v2_choice_history_get(token->idx);
+					int alt_idx = __asn1_v2_alt_history_get(token->idx);
 					int cur_idx = 0;
 
 					if (alt_idx < 0) {
@@ -1010,7 +1008,7 @@ static inline bool __asn1_v2_parser_op_run(t_asn_v2_parser_ctx *ctx, const char 
 						__global_flags.alternative = false;
 					}
 					// Remember the last index at which we found alternative.
-					(void)__asn1_v2_choice_history_reset(old_token.idx, alt_idx);
+					(void)__asn1_v2_alt_history_reset(old_token.idx, alt_idx);
 				}
 
 				else /* if (!__global_flags.alternative) */ {
@@ -1092,7 +1090,7 @@ static inline bool __asn1_v2_parser_op_run(t_asn_v2_parser_ctx *ctx, const char 
 					b = bi;
 					if (b) {
 						// Remember the last index.
-						(void)__asn1_v2_choice_history_reset(old_token.idx, cur_idx-1);
+						(void)__asn1_v2_alt_history_reset(old_token.idx, cur_idx-1);
 					}
 				}
 			}
@@ -1135,7 +1133,7 @@ static inline bool __asn1_v2_parser_op_run(t_asn_v2_parser_ctx *ctx, const char 
 			else {
 				// Recall our last choice.
 				// Will return -1 if no alternatives to explore.
-				alt_idx = __asn1_v2_choice_history_get(token->idx);
+				alt_idx = __asn1_v2_alt_history_get(token->idx);
 
 				if (__global_flags.alternative) {
 					// Explore alternative paths.
@@ -1266,7 +1264,7 @@ static inline bool __asn1_v2_parser_op_run(t_asn_v2_parser_ctx *ctx, const char 
 				}
 				if (b) {
 					// Remember the choice we've made.
-					(void)__asn1_v2_choice_history_reset(old_token.idx, chosen_idx);
+					(void)__asn1_v2_alt_history_reset(old_token.idx, chosen_idx);
 				}
 			} /* if (!ctx->params.done) */
 
@@ -1541,7 +1539,7 @@ static inline bool __asn1_v2_parser_op_run(t_asn_v2_parser_ctx *ctx, const char 
 
 			// Use the alternative selected in phase one.
 			// If -1 is returned then nothing was chosen.
-			chosen_idx = __asn1_v2_choice_history_get(token->idx);
+			chosen_idx = __asn1_v2_alt_history_get(token->idx);
 			// assert(chosen_idx != INT_MIN); // Choice was never visited, this is unexpected.
 
 			t_asn_v2_parser_op *iop = __asn1_v2_parser_op_peek(ctx);
@@ -9016,7 +9014,7 @@ int asn1_v2_parse(const char *s, size_t slen, t_asn_v2_node **node)
 	SSL_LOG(TRACE, "token count: %zu", idx);
 
 	__asn1_v2_token_history_init(__token_count);
-	__asn1_v2_choice_history_init(__token_count);
+	__asn1_v2_alt_history_init(__token_count);
 
 	t_asn_v2_parser_ctx ctx = {0};
 	token = __tokens[0];
@@ -9036,7 +9034,7 @@ int asn1_v2_parse(const char *s, size_t slen, t_asn_v2_node **node)
 
 	SSL_FREE(__tokens);
 	SSL_FREE(__token_history);
-	SSL_FREE(__choice_history);
+	SSL_FREE(__alt_history);
 
 	if (!ok) return (SSL_ERR);
 
